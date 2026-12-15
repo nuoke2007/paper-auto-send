@@ -47,22 +47,26 @@ class DailyDigestTests(unittest.TestCase):
         self.assertEqual(len(self.save.call_args.args[0]), 2)
         self.assertEqual(self.record.call_args.args[0], {old["link"], new["link"]})
 
-    def test_no_additions_sends_all_old_resources(self):
+    def test_no_additions_do_not_send_even_with_history(self):
         old = paper(1)
         self.load.return_value = [old]
         self.sent.return_value = {old["link"]}
         self.crawl.return_value = ScanResult([], [], 1, {"xxsj.org": 0}, 1)
         self.assertEqual(run(), 0)
-        self.assertEqual(len(self.email.call_args.args[0]), 1)
-        self.assertEqual(self.email.call_args.kwargs["new_links"], set())
+        self.email.assert_not_called()
+        self.save.assert_called_once()
         self.record.assert_not_called()
 
-    def test_total_site_failure_still_sends_archived_current_resources_with_warning(self):
+    def test_total_site_failure_does_not_send_without_new_and_returns_failure(self):
         self.load.return_value = [paper(1)]
         self.sent.return_value = {paper(1)["link"]}
         self.crawl.return_value = ScanResult([], ["xxsj.org"], 0, {"xxsj.org": 0}, 1)
         self.assertEqual(run(), 1)
-        self.assertEqual(len(self.email.call_args.args[0]), 1)
+        self.email.assert_not_called()
+
+    def test_partial_failure_with_new_sends_and_reports_incomplete(self):
+        self.crawl.return_value = ScanResult([paper(1)], ["xxsj.org"], 0, {"xxsj.org": 1}, 1)
+        self.assertEqual(run(), 1)
         self.assertIn("扫描未完成", self.email.call_args.kwargs["source_status"]["xxsj.org"])
 
     def test_revalidates_archive_and_preserves_it_for_future_terms(self):
@@ -106,10 +110,10 @@ class DailyDigestTests(unittest.TestCase):
         self.save.assert_not_called()
         self.record.assert_not_called()
 
-    def test_empty_daily_mail_is_sent_and_contains_no_new_notice(self):
+    def test_empty_daily_catalog_does_not_send(self):
         self.crawl.return_value = ScanResult([], [], 1, {"xxsj.org": 0}, 1)
         run()
-        self.email.assert_called_once_with([], source_status={"xxsj.org": "扫描完成，本次获取0份合格资源"}, new_links=set())
+        self.email.assert_not_called()
 
     def test_catalog_roundtrip_corruption_and_atomic_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -126,18 +130,26 @@ class DailyDigestTests(unittest.TestCase):
     def test_html_lists_exact_additions_and_labels_history(self):
         old, new = paper(1), paper(2, "苏教版2025一年级数学上册单元卷")
         body = build_email_html([old, new], new_links={new["link"]})
-        self.assertIn("今日新增 1 份", body)
-        self.assertIn("【今日新增】", body)
+        self.assertIn("本次新增 1 份", body)
+        self.assertIn("【本次新增】", body)
         self.assertIn("【历史保留】", body)
         self.assertEqual(body.count(f'href="{new["link"]}"'), 1)
         self.assertEqual(body.count(f'href="{old["link"]}"'), 1)
-        self.assertIn("今日新增 0 份", build_email_html([old], new_links=set()))
+        boundary = body.index("历史资源（已推送）")
+        self.assertLess(body.index(new["title"]), boundary)
+        self.assertGreater(body.index(old["title"]), boundary)
+        self.assertIn("本次新增 0 份", build_email_html([old], new_links=set()))
+
+    def test_new_section_escapes_title_and_rejects_unsafe_link(self):
+        malicious = dict(paper(1), title='<img src=x onerror=alert(1)>数学试卷')
+        body = build_email_html([malicious], new_links={malicious["link"]})
+        self.assertIn("&lt;img", body)
+        self.assertNotIn("<img", body)
+        with self.assertRaises(ValueError):
+            build_email_html([dict(malicious, link="javascript:alert(1)")], new_links={"javascript:alert(1)"})
 
     @patch.dict("os.environ", {"EMAIL_FROM": "sender@example.com", "EMAIL_TO": "recipient@example.com", "EMAIL_SMTP_PWD": "test-secret"})
     @patch("paper_auto_send.mailer.smtplib.SMTP_SSL")
-    def test_actual_mailer_sends_even_with_no_catalog_resources(self, smtp):
-        smtp.return_value.__enter__.return_value.send_message.return_value = {}
-        self.assertTrue(send_email([], datetime(2026, 11, 4), new_links=set()))
-        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
-        self.assertIn("今日新增0份", message["Subject"])
-        self.assertIn("今日新增 0 份", message.get_body(preferencelist=("html",)).get_content())
+    def test_actual_mailer_never_sends_with_no_new_resources(self, smtp):
+        self.assertFalse(send_email([paper(1)], datetime(2026, 11, 4), new_links=set()))
+        smtp.assert_not_called()

@@ -211,7 +211,7 @@ class UrlAndHtmlSafetyTests(unittest.TestCase):
         result = crawl_all(date(2026, 11, 3), "xxsj")
         self.assertEqual(result.expected_sources, 1)
         self.assertEqual(result.successful_sources, 1)
-        self.assertEqual(len(source_definitions(keywords_for_date(date(2026, 11, 3)))), 4)
+        self.assertEqual(len(source_definitions(keywords_for_date(date(2026, 11, 3)))), 5)
         scan.assert_called_once()
 
     def test_all_sources_use_title_year_and_ignore_publication_dates(self) -> None:
@@ -522,9 +522,9 @@ class HistoryAndDeliveryTests(unittest.TestCase):
     @patch("paper_auto_send.runner.send_email")
     @patch("paper_auto_send.runner.load_sent", return_value=set())
     @patch("paper_auto_send.runner.crawl_all", return_value=ScanResult([], [], 3))
-    def test_daily_run_without_additions_still_sends_status_but_not_new_history(self, crawl, load, send, save) -> None:
+    def test_daily_run_without_additions_does_not_send_or_update_history(self, crawl, load, send, save) -> None:
         self.assertEqual(run(), 0)
-        send.assert_called_once_with([], source_status={}, new_links=set())
+        send.assert_not_called()
         save.assert_not_called()
 
     @patch("paper_auto_send.runner.save_sent")

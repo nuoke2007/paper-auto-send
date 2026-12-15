@@ -15,7 +15,7 @@ class RecipientTests(unittest.TestCase):
     def test_original_and_additional_receive_same_digest(self, smtp):
         server = smtp.return_value.__enter__.return_value
         server.send_message.return_value = {}
-        self.assertTrue(send_email([], new_links=set()))
+        self.assertTrue(send_email([{"title": "试卷", "link": "https://www.xxsj.org/sjdetail/1.html"}], new_links={"https://www.xxsj.org/sjdetail/1.html"}))
         args, kwargs = server.send_message.call_args
         self.assertEqual(kwargs["to_addrs"], ["original@example.com", "new@example.com"])
         self.assertEqual(str(args[0]["To"]), "original@example.com, new@example.com")
@@ -24,7 +24,7 @@ class RecipientTests(unittest.TestCase):
     @patch("paper_auto_send.mailer.smtplib.SMTP_SSL")
     def test_duplicate_addresses_are_only_sent_once(self, smtp):
         smtp.return_value.__enter__.return_value.send_message.return_value = {}
-        send_email([], new_links=set())
+        send_email([{"title": "试卷", "link": "https://www.xxsj.org/sjdetail/1.html"}], new_links={"https://www.xxsj.org/sjdetail/1.html"})
         self.assertEqual(
             smtp.return_value.__enter__.return_value.send_message.call_args.kwargs["to_addrs"],
             ["original@example.com", "new@example.com"],
@@ -36,7 +36,7 @@ class RecipientTests(unittest.TestCase):
                       "new@example.com\r\nBcc: other@example.com"):
             with self.subTest(value=value), patch.dict("os.environ", {"EMAIL_TO_ADDITIONAL": value}):
                 with self.assertRaises(MailDeliveryError):
-                    send_email([], new_links=set())
+                    send_email([{"title": "试卷", "link": "https://www.xxsj.org/sjdetail/1.html"}], new_links={"https://www.xxsj.org/sjdetail/1.html"})
         smtp.assert_not_called()
 
     @patch("paper_auto_send.mailer.smtplib.SMTP_SSL")
@@ -45,4 +45,4 @@ class RecipientTests(unittest.TestCase):
             "new@example.com": (550, b"refused")
         }
         with self.assertRaisesRegex(MailDeliveryError, "partial delivery"):
-            send_email([], new_links=set())
+            send_email([{"title": "试卷", "link": "https://www.xxsj.org/sjdetail/1.html"}], new_links={"https://www.xxsj.org/sjdetail/1.html"})

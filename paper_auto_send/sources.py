@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.robotparser import RobotFileParser
 
 import truststore
 
@@ -85,6 +86,7 @@ def source_definitions(keywords: tuple[str, ...]) -> tuple[Source, ...]:
             f"https://appsj.szxuexiao.com/{grade_pages[english_grade.group()]}/index.html"
         )
     grade_slug = grade_pages.get(english_grade.group() if english_grade else "")
+    grade_number = tuple(grade_pages).index(english_grade.group()) + 1 if english_grade and english_grade.group() in grade_pages else None
     return (
         Source(
             "小学试卷网",
@@ -123,6 +125,12 @@ def source_definitions(keywords: tuple[str, ...]) -> tuple[Source, ...]:
             (f"https://www.xxsj.org/grade/{grade_slug}.html",) if grade_slug else ("https://www.xxsj.org/",),
             keywords,
             jiangsu_alternative=True,
+        ),
+        Source(
+            "第一试卷网",
+            ("shijuan1.com",),
+            tuple(f"https://www.shijuan1.com/a/sj{subject}{grade_number}/" for subject in ("yw", "sx", "yy")) if grade_number else (),
+            keywords,
         ),
     )
 
@@ -818,6 +826,63 @@ def _scan_xxsj(source: Source, today: date, fetcher: PoliteFetcher) -> tuple[lis
     return papers, bool(visited) and not errors
 
 
+def _scan_shijuan1(source: Source, today: date, fetcher: PoliteFetcher) -> tuple[list[dict[str, str]], bool]:
+    if not source.entry_urls:
+        LOGGER.error("%s: no primary-school category for current grade", source.name)
+        return [], False
+    try:
+        robots, _ = fetcher.get("https://www.shijuan1.com/robots.txt", source)
+    except SourceError as exc:
+        LOGGER.warning("%s: unable to verify robots.txt: %s", source.name, exc)
+        return [], False
+    if not re.search(r"(?im)^\s*user-agent\s*:", robots):
+        LOGGER.warning("%s: robots.txt is not recognizable", source.name)
+        return [], False
+    rules = RobotFileParser()
+    rules.parse(robots.splitlines())
+    papers: list[dict[str, str]] = []
+    errors: list[str] = []
+    for entry in source.entry_urls:
+        pages = [entry]
+        for index in range(2):
+            if index >= len(pages):
+                break
+            url = pages[index]
+            if not rules.can_fetch(USER_AGENT, url):
+                errors.append("robots.txt disallows a category")
+                continue
+            try:
+                body, final_url = fetcher.get(url, source)
+            except SourceAccessError as exc:
+                LOGGER.error("%s: %s", source.name, exc)
+                return papers, False
+            except SourceError as exc:
+                errors.append(str(exc))
+                continue
+            soup = BeautifulSoup(body, "html.parser")
+            directory = re.escape(urlsplit(entry).path)
+            detail_pattern = re.compile(directory + r"\d+\.html")
+            resources = [
+                anchor for anchor in soup.select("a[href]")
+                if detail_pattern.fullmatch(urlsplit(urljoin(final_url, str(anchor["href"]))).path)
+            ]
+            if not resources and not any(marker in soup.get_text() for marker in EMPTY_RESULT_MARKERS):
+                errors.append("category has neither detail links nor an explicit empty state")
+                continue
+            listing = "<ul>" + "".join(f"<li>{anchor}</li>" for anchor in resources) + "</ul>"
+            papers.extend(extract_papers(listing, final_url, source, source.keywords, today))
+            if index == 0:
+                for anchor in soup.select("a[href]"):
+                    target = safe_resource_url(urljoin(final_url, str(anchor["href"])), source.domains)
+                    if target and re.fullmatch(directory + r"list_\d+_2\.html", urlsplit(target).path):
+                        pages.append(target)
+                        break
+    if errors:
+        LOGGER.warning("%s: %d diagnostic(s); first: %s", source.name, len(errors), errors[0])
+    LOGGER.info("%s: %d candidate(s) discovered", source.name, len(papers))
+    return papers, not errors
+
+
 def crawl_all(today: date, source_filter: str = "all") -> ScanResult:
     fetcher = PoliteFetcher()
     papers: list[dict[str, str]] = []
@@ -832,9 +897,11 @@ def crawl_all(today: date, source_filter: str = "all") -> ScanResult:
     if source_filter == "primary":
         sources = sources[:1]
     elif source_filter == "xxsj":
-        sources = sources[3:]
+        sources = sources[3:4]
     for source in sources:
-        if source.jiangsu_alternative:
+        if source.domains == ("shijuan1.com",):
+            source_papers, successful = _scan_shijuan1(source, today, fetcher)
+        elif source.jiangsu_alternative:
             source_papers, successful = _scan_xxsj(source, today, fetcher)
         elif source.browser_search_url:
             source_papers, successful = _scan_browser_source(source, today)

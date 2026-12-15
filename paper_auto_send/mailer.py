@@ -23,7 +23,7 @@ def send_email(
     test_email: bool = False, source_status: dict[str, str] | None = None,
     new_links: set[str] | None = None,
 ) -> bool:
-    if not papers and new_links is None:
+    if (new_links is not None and not new_links) or (not papers and new_links is None):
         return False
     sender = os.environ.get("EMAIL_FROM", "").strip()
     recipient = os.environ.get("EMAIL_TO", "").strip()
@@ -52,16 +52,16 @@ def send_email(
     message["To"] = ", ".join(recipients)
     message["Date"] = format_datetime(timestamp)
     if new_links is not None:
-        message["Subject"] = f"【每日试卷更新】{timestamp:%Y-%m-%d} 共{len(papers)}份 · 今日新增{len(new_links)}份"
+        message["Subject"] = f"【试卷新增通知】{timestamp:%Y-%m-%d} 本次新增{len(new_links)}份 · 合格共{len(papers)}份"
     elif source_status:
-        message["Subject"] = f"【今日四站试卷汇总】{timestamp:%Y-%m-%d} {len(papers)}份（含来源状态）"
+        message["Subject"] = f"【试卷来源汇总】{timestamp:%Y-%m-%d} {len(papers)}份（含来源状态）"
     elif test_email:
         message["Subject"] = f"【试卷邮件排版测试】{timestamp:%Y-%m-%d} {len(papers)}份试卷（不修改发送历史）"
     else:
         message["Subject"] = f"【每日试卷增量推送】{timestamp:%Y-%m-%d} 新增{len(papers)}份试卷"
     if new_links is not None:
         message.set_content(
-            f"当前合格资源共{len(papers)}份，今日新增{len(new_links)}份。"
+            f"当前合格资源共{len(papers)}份，本次新增{len(new_links)}份。"
             "新增明细、历史清单及来源状态详见 HTML 邮件正文。"
         )
     else:

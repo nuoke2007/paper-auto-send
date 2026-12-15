@@ -1,4 +1,4 @@
-name: 每日试卷更新与完整清单
+name: 试卷新增通知
 
 on:
   schedule:
@@ -11,7 +11,7 @@ on:
         type: boolean
         default: true
       source:
-        description: "Sources to scan (primary skips Oxford and 21cnjy)"
+        description: "Sources to scan (all includes all configured sources)"
         required: true
         type: choice
         options:

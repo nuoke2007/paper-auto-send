@@ -1,10 +1,10 @@
-name: Send email layout preview
+name: Generate email layout preview
 
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "All four sources daily summary or single-site layout preview"
+        description: "All sources or single-site layout preview (no email sent)"
         required: true
         type: choice
         options:
@@ -34,15 +34,11 @@ jobs:
         run: python -m pip install --requirement requirements.txt
       - name: Run regression tests
         run: python -m unittest discover -v
-      - name: Install Chromium for four-source scan
+      - name: Install Chromium for all-source scan
         if: ${{ inputs.scope == 'all' }}
         run: python -m playwright install --with-deps chromium
-      - name: Send one preview using real qualifying resources without changing history
+      - name: Generate preview without sending email or changing history
         env:
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          EMAIL_TO_ADDITIONAL: ${{ secrets.EMAIL_TO_ADDITIONAL }}
-          EMAIL_SMTP_PWD: ${{ secrets.EMAIL_SMTP_PWD }}
           SCAN_SCOPE: ${{ inputs.scope }}
         shell: python
         run: |
@@ -50,12 +46,14 @@ jobs:
           import os
           import sys
           from datetime import datetime
+          from pathlib import Path
           from zoneinfo import ZoneInfo
 
           sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
-          from paper_auto_send.mailer import MailDeliveryError, send_email
+          from paper_auto_send.history import load_catalog, load_sent
           from paper_auto_send.runner import newly_found
-          from paper_auto_send.sources import crawl_all
+          from paper_auto_send.security import build_email_html
+          from paper_auto_send.sources import ScanResult, crawl_all
 
           logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
           today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
@@ -63,9 +61,8 @@ jobs:
           result = crawl_all(today, scope)
           if scope != "all" and (result.failures or result.successful_sources != 1):
               sys.exit("Preview scan failed; no email sent.")
-          papers = newly_found(result, set(), today)
-          if not papers:
-              sys.exit("No qualifying resources for preview; no email sent.")
+          papers = newly_found(ScanResult(load_catalog() + result.papers, [], 0), set(), today)
+          fresh = newly_found(ScanResult(papers, [], 0), load_sent(), today)
           statuses = None
           if scope == "all":
               statuses = {
@@ -75,10 +72,18 @@ jobs:
                   )
                   for name, count in result.source_counts.items()
               }
-          try:
-              send_email(papers, test_email=True, source_status=statuses)
-          except MailDeliveryError as exc:
-              sys.exit(str(exc))
-          print(f"SMTP accepted one layout test email containing {len(papers)} resources. History unchanged.")
+          Path("email-preview.html").write_text(
+              build_email_html(papers, source_status=statuses, new_links={p["link"] for p in fresh}),
+              encoding="utf-8",
+          )
+          print(f"Preview generated with {len(papers)} resources and {len(fresh)} new. No email sent; history unchanged.")
           if result.failures:
-              sys.exit("Summary sent successfully, but some source scans failed; see source status in email.")
+              sys.exit("Preview saved, but some source scans failed; see source status in preview.")
+      - name: Preserve preview
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: email-layout-preview-${{ github.run_id }}
+          path: email-preview.html
+          retention-days: 7
+          if-no-files-found: warn

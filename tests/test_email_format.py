@@ -16,7 +16,7 @@ class EmailFormatTests(unittest.TestCase):
         statuses = {"xxsj.org": "扫描完成，1份", "<img src=x>": "<script>失败</script>"}
         self.assertTrue(send_email(papers, datetime(2026, 11, 3), source_status=statuses))
         message = server.send_message.call_args.args[0]
-        self.assertIn("今日四站试卷汇总", message["Subject"])
+        self.assertIn("试卷来源汇总", message["Subject"])
         body = message.get_body(preferencelist=("html",)).get_content()
         self.assertIn("本次汇总 1 份", body)
         self.assertNotIn("本次新增", body)
@@ -138,8 +138,8 @@ class EmailFormatTests(unittest.TestCase):
             for i in range(5)
         ]
         body = build_email_html(papers, new_links={papers[-1]["link"]})
-        self.assertEqual(body.count('class="paper-cell"'), 5)
-        self.assertEqual(body.count('class="empty-cell"'), 1)
+        self.assertEqual(body.count('class="paper-cell"'), 4)
+        self.assertEqual(body.count('class="empty-cell"'), 0)
         self.assertIn("@media only screen and (max-width:600px)", body)
         self.assertIn('href="#subject-1"', body)
         self.assertIn('id="subject-1"', body)

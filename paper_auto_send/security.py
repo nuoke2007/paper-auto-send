@@ -4,7 +4,7 @@ import html
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-RESOURCE_DOMAINS = ("appsj.szxuexiao.com", "njzxxyy.com", "21cnjy.com", "xxsj.org")
+RESOURCE_DOMAINS = ("appsj.szxuexiao.com", "njzxxyy.com", "21cnjy.com", "xxsj.org", "shijuan1.com")
 
 
 def _host_allowed(host: str, allowed_domains: tuple[str, ...]) -> bool:
@@ -87,11 +87,15 @@ def build_email_html(
         subject: {category: [] for category in PAPER_CATEGORIES}
         for subject in PAPER_SUBJECTS
     }
+    new_rows: dict[str, dict[str, list[str]]] = {
+        subject: {category: [] for category in PAPER_CATEGORIES}
+        for subject in PAPER_SUBJECTS
+    }
     ordered_papers = sorted(papers, key=lambda paper: paper["link"] not in new_links) if new_links is not None else papers
     for paper in ordered_papers:
         title = html.escape(paper["title"], quote=True)
         if new_links is not None:
-            title = ("<strong style=\"color:#b45309;\">【今日新增】</strong>" if paper["link"] in new_links else "【历史保留】") + title
+            title = ("<strong style=\"color:#b45309;\">【本次新增】</strong>" if paper["link"] in new_links else "【历史保留】") + title
         safe_link = safe_resource_url(paper["link"], RESOURCE_DOMAINS)
         if safe_link is None:
             raise ValueError("email resource link is not an allowed HTTPS URL")
@@ -105,21 +109,22 @@ def build_email_html(
         if paper.get("eligibility_basis"):
             timing += f" · 入选依据：{html.escape(paper['eligibility_basis'], quote=True)}"
         source = html.escape(paper.get("source") or urlsplit(safe_link).hostname or "", quote=True)
-        groups[paper_subject(paper["title"])][paper_category(paper["title"])].append(
+        target = new_rows if new_links is not None and paper["link"] in new_links else groups
+        target[paper_subject(paper["title"])][paper_category(paper["title"])].append(
             f'<a href="{link}" style="color:#1d4ed8;font-size:14px;line-height:1.55;'
             f'font-weight:600;text-decoration:none;overflow-wrap:anywhere;">{title}</a>'
             f'<div style="font-size:11px;line-height:1.5;color:#64748b;margin-top:4px;">'
             f'来源：{source} · {timing}</div>'
         )
     subject_counts = {
-        subject: sum(len(rows) for rows in categories.values())
+        subject: sum(len(rows) for rows in categories.values()) + sum(len(rows) for rows in new_rows[subject].values())
         for subject, categories in groups.items()
     }
     summary = " · ".join(f"{subject} {count}份" for subject, count in subject_counts.items() if count)
     sections = []
     navigation = []
     for subject_index, (subject, categories) in enumerate(groups.items()):
-        count = subject_counts[subject]
+        count = sum(len(rows) for rows in categories.values())
         if not count:
             continue
         section_id = f"subject-{subject_index}"
@@ -170,11 +175,24 @@ def build_email_html(
             for subject in PAPER_SUBJECTS
             if any(paper_subject(paper["title"]) == subject for paper in additions)
         )
+        new_sections = []
+        for subject, categories in new_rows.items():
+            for category, rows in categories.items():
+                if rows:
+                    cards = "".join(
+                        '<li style="padding:10px 12px;margin:6px 0;background:#ffffff;'
+                        f'border-left:4px solid #ea580c;">{row}</li>' for row in rows
+                    )
+                    new_sections.append(
+                        f'<h3 style="margin:14px 0 4px;color:#7c2d12;font-size:14px;">{subject} · {category} · {len(rows)}份</h3>'
+                        f'<ul style="padding:0;list-style:none;margin:0;">{cards}</ul>'
+                    )
         updates_panel = (
-            '<tr><td style="padding:18px 24px;background:#f0fdf4;">'
-            f'<h2 style="font-size:17px;">今日新增 {len(additions)} 份</h2>'
-            + (f'<p style="font-size:13px;">{addition_summary}。新增条目在下方各分类内优先显示，以橙色【今日新增】标记。</p>' if additions else
-               '<p>本次未发现尚未推送的合格资源，下方保留历史合格清单；如有来源失败，不能据此认定该站无新增。</p>')
+            '<tr><td style="padding:18px 24px;background:#fff0d6;border:3px solid #ea580c;">'
+            f'<h2 style="font-size:21px;color:#9a3412;margin:0;">★ 本次新增 {len(additions)} 份</h2>'
+            + (f'<p style="font-size:13px;color:#9a3412;">{addition_summary} · 以下为全部新增，历史资源另列于下方。</p>'
+               + "".join(new_sections) if additions else
+               '<p>本次没有尚未通知的合格资源；来源失败时不能认定该站无新增。</p>')
             + '</td></tr>'
         )
     if source_status:
@@ -198,14 +216,16 @@ def build_email_html(
         '<body style="margin:0;padding:16px 8px;background:#f1f5f9;color:#1e293b;font-family:Arial,sans-serif;">'
         '<table id="digest-top" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:960px;margin:0 auto;background:#ffffff;">'
         '<tr><td style="padding:20px;background:#1e3a8a;color:#ffffff;">'
-        f'<h1 style="font-size:22px;margin:0 0 10px;">{"每日试卷更新与完整清单" if new_links is not None else "今日四站试卷汇总" if source_status else "每日新增试卷"}</h1>'
+        f'<h1 style="font-size:22px;margin:0 0 10px;">{"试卷新增通知与历史清单" if new_links is not None else "试卷来源汇总" if source_status else "每日新增试卷"}</h1>'
         f'<p style="margin:0;font-size:14px;line-height:1.8;">{"合格资源共" if new_links is not None else "本次汇总" if source_status else "本次新增"} {len(papers)} 份 · 当前年级学期 · 近3年标题年份</p>'
         '</td></tr><tr><td style="padding:18px 24px;background:#eff6ff;">'
         f'<p style="margin:0;font-size:13px;line-height:1.8;">{summary or ("暂无符合当前规则的资源" if new_links is not None else "暂无新增试卷")}</p>'
-        f'<div style="margin-top:8px;">{"".join(navigation)}</div>'
+        f'<div style="margin-top:8px;">{"历史资源目录：" if new_links is not None and navigation else ""}{"".join(navigation)}</div>'
         '</td></tr>'
         f'{updates_panel}'
         f'{status_panel}'
+        + ('<tr><td style="padding:12px 20px;background:#e2e8f0;"><h2 style="margin:0;font-size:17px;">历史资源（已推送）</h2></td></tr>' if new_links is not None and any(groups[s][c] for s in groups for c in groups[s]) else '')
+        +
         f'{"".join(sections)}'
         '<tr><td style="padding:20px 24px;font-size:12px;line-height:1.8;color:#64748b;background:#f8fafc;">'
         '按学科、试卷类型两级分类；多学科或无法明确学科的归入“综合／未明确学科”。'

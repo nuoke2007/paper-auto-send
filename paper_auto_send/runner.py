@@ -107,22 +107,24 @@ def run(dry_run: bool = False, report_path: Path | None = None, source_filter: s
         else:
             # Discovery persistence is separate from the record of accepted emails.
             save_catalog(list(merged.values()))
-            statuses = {
-                name: (
-                    f"扫描未完成，已获取{count}份；历史合格资源仍保留"
-                    if name in result.failures else f"扫描完成，本次获取{count}份合格资源"
-                )
-                for name, count in result.source_counts.items()
-            }
-            accepted = send_email(eligible, source_status=statuses, new_links={paper["link"] for paper in fresh})
-            if not accepted:
-                raise MailDeliveryError("Daily email was not accepted for delivery")
-            report["delivered"] = True
             if fresh:
+                statuses = {
+                    name: (
+                        f"扫描未完成，已获取{count}份；历史合格资源仍保留"
+                        if name in result.failures else f"扫描完成，本次获取{count}份合格资源"
+                    )
+                    for name, count in result.source_counts.items()
+                }
+                accepted = send_email(eligible, source_status=statuses, new_links={paper["link"] for paper in fresh})
+                if not accepted:
+                    raise MailDeliveryError("Daily email was not accepted for delivery")
+                report["delivered"] = True
                 sent.update(paper["link"] for paper in fresh)
                 save_sent(sent, DEFAULT_HISTORY_PATH)
                 report["history_saved"] = True
-            LOGGER.info("Daily email accepted: %d total resource(s), %d new; catalog saved", len(eligible), len(fresh))
+                LOGGER.info("Email accepted: %d total resource(s), %d new; catalog saved", len(eligible), len(fresh))
+            else:
+                LOGGER.info("No new eligible resources; no email sent%s", "; scan incomplete" if failed else "")
     finally:
         if report_path is not None:
             report_path.parent.mkdir(parents=True, exist_ok=True)
